@@ -89,8 +89,8 @@ class DmaManager : public AllocInterface {
   std::mutex mem_utils_mutex_;
   bool mem_utils_initialized_ = false;
 
+  std::once_flag vmmem_once_;
   std::unique_ptr<VmMem> vmmem_cached_;
-  bool vmmem_initialized_ = false;
   std::unordered_map<std::string, VmHandle> vm_handle_cache_;
 
   void InitVmMem();

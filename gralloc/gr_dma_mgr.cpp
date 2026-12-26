@@ -241,28 +241,23 @@ int DmaManager::UnmapBuffer(void *base, unsigned int size, unsigned int /*offset
 }
 
 void DmaManager::InitVmMem() {
-  if (vmmem_initialized_) {
-    return;
-  }
+  std::call_once(vmmem_once_, [this]() {
+    vmmem_cached_ = VmMem::CreateVmMem();
+    if (!vmmem_cached_) {
+      return;
+    }
 
-  vmmem_cached_ = VmMem::CreateVmMem();
-  if (!vmmem_cached_) {
-    vmmem_initialized_ = true;
-    return;
-  }
-
-  static const char *kVmNames[] = {
-      "qcom,cp_sec_display",
-      "qcom,cp_camera_preview",
-      "qcom,cp_camera",
-      "qcom,cp_cdsp",
-  };
-  for (const char *name : kVmNames) {
-    VmHandle handle = vmmem_cached_->FindVmByName(name);
-    vm_handle_cache_.emplace(name, handle);
-  }
-
-  vmmem_initialized_ = true;
+    static const char *kVmNames[] = {
+        "qcom,cp_sec_display",
+        "qcom,cp_camera_preview",
+        "qcom,cp_camera",
+        "qcom,cp_cdsp",
+    };
+    for (const char *name : kVmNames) {
+      VmHandle handle = vmmem_cached_->FindVmByName(name);
+      vm_handle_cache_.emplace(name, handle);
+    }
+  });
 }
 
 VmHandle DmaManager::GetCachedVmHandle(const std::string &vm_name) {
