@@ -39,6 +39,7 @@
 #include <vmmem.h>
 #include <string>
 #include <vector>
+#include <atomic>
 #include <bitset>
 #include <mutex>
 
@@ -84,7 +85,8 @@ class DmaManager : public AllocInterface {
   void DeinitMemUtils();
   void Deinit();
 
-  std::once_flag mem_utils_once_;
+  std::mutex mem_utils_mutex_;
+  bool mem_utils_initialized_ = false;
 
   int dma_dev_fd_ = FD_INIT;
   BufferAllocator buffer_allocator_;
@@ -99,8 +101,8 @@ class DmaManager : public AllocInterface {
   void *mem_utils_lib_ = {};
   CreateMemBufInterface CreateMemBuf_ = nullptr;
   DestroyMemBufInterface DestroyMemBuf_ = nullptr;
-  bool movable_heap_system_available_ = false;
-  bool movable_heap_ubwcp_available_ = false;
+  std::atomic<bool> movable_heap_system_available_{false};
+  std::atomic<bool> movable_heap_ubwcp_available_{false};
   void GetUncachedHeapUsage();
   bool uncached_heap_prop_ = false;
   void GetSecurePreviewOnly();

@@ -71,50 +71,58 @@ DmaManager *DmaManager::GetInstance() {
 }
 
 void DmaManager::InitMemUtils() {
-  std::call_once(mem_utils_once_, [this]() {
-    if (mem_utils_lib_) {
+  std::lock_guard<std::mutex> lock(mem_utils_mutex_);
+  if (mem_utils_initialized_) {
+    return;
+  }
+  mem_utils_initialized_ = true;
+
+  mem_utils_lib_ = ::dlopen(MEMBUF_CLIENT_LIB_NAME, RTLD_NOW);
+  if (mem_utils_lib_) {
+    CreateMemBuf_ = reinterpret_cast<CreateMemBufInterface>(::dlsym(mem_utils_lib_,
+                                                            CREATE_MEMBUF_INTERFACE_NAME));
+    DestroyMemBuf_ = reinterpret_cast<DestroyMemBufInterface>(::dlsym(mem_utils_lib_,
+                                                             DESTROY_MEMBUF_INTERFACE_NAME));
+    if (!CreateMemBuf_ || !DestroyMemBuf_) {
+      ALOGW("Membuf Symbols not resolved");
       return;
     }
-    mem_utils_lib_ = ::dlopen(MEMBUF_CLIENT_LIB_NAME, RTLD_NOW);
-    if (mem_utils_lib_) {
-      CreateMemBuf_ = reinterpret_cast<CreateMemBufInterface>(::dlsym(mem_utils_lib_,
-                                                              CREATE_MEMBUF_INTERFACE_NAME));
-      DestroyMemBuf_ = reinterpret_cast<DestroyMemBufInterface>(::dlsym(mem_utils_lib_,
-                                                               DESTROY_MEMBUF_INTERFACE_NAME));
-      if (!CreateMemBuf_ || !DestroyMemBuf_) {
-        ALOGW("Membuf Symbols not resolved");
-        return;
-      }
-    } else {
-      ALOGW("Unable to load = %s, error = %s", MEMBUF_CLIENT_LIB_NAME, ::dlerror());
-      return;
-    }
-    int err = CreateMemBuf_(&mem_buf_);
-    if (err != 0) {
-      ALOGW("GetMemBuf failed!! %d", err);
-      mem_buf_ = nullptr;
-      return;
-    }
-  });
+  } else {
+    ALOGW("Unable to load = %s, error = %s", MEMBUF_CLIENT_LIB_NAME, ::dlerror());
+    return;
+  }
+  int err = CreateMemBuf_(&mem_buf_);
+  if (err != 0) {
+    ALOGW("GetMemBuf failed!! %d", err);
+    mem_buf_ = nullptr;
+    return;
+  }
 
   // check heap availability
   auto heap_list = buffer_allocator_.GetDmabufHeapList();
 
-  movable_heap_system_available_ = heap_list.find("system-movable") != heap_list.end();
-  movable_heap_ubwcp_available_ = heap_list.find("ubwcp-movable") != heap_list.end();
+  bool system_movable = heap_list.find("system-movable") != heap_list.end();
+  bool ubwcp_movable = heap_list.find("ubwcp-movable") != heap_list.end();
+  movable_heap_system_available_.store(system_movable, std::memory_order_relaxed);
+  movable_heap_ubwcp_available_.store(ubwcp_movable, std::memory_order_relaxed);
 
-  ALOGI("system movable heap is %d ", movable_heap_system_available_);
-  ALOGI("ubwcp movable heap is %d ", movable_heap_ubwcp_available_);
+  ALOGI("system movable heap is %d ", system_movable);
+  ALOGI("ubwcp movable heap is %d ", ubwcp_movable);
 }
 
 void DmaManager::DeinitMemUtils() {
+  std::lock_guard<std::mutex> lock(mem_utils_mutex_);
   if (DestroyMemBuf_) {
     DestroyMemBuf_();
+    DestroyMemBuf_ = nullptr;
   }
+  CreateMemBuf_ = nullptr;
+  mem_buf_ = nullptr;
   if (mem_utils_lib_) {
     ::dlclose(mem_utils_lib_);
     mem_utils_lib_ = nullptr;
   }
+  mem_utils_initialized_ = false;
 }
 
 void DmaManager::Deinit() {
@@ -346,7 +354,7 @@ void DmaManager::GetHeapInfo(uint64_t usage, bool sensor_flag, int format, bool 
   } else {
     if (usage & BufferUsage::CAMERA_OUTPUT) {
       //Allocate buffer from qcom,moveable heap for only camera use case
-      if (movable_heap_system_available_)
+      if (movable_heap_system_available_.load(std::memory_order_relaxed))
         heap_name = "qcom,system-movable";
     }
   }
